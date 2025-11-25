@@ -1,62 +1,92 @@
+version: "3.9"
+# version: Docker Compose Format-Version. 3.9 ist kompatibel mit neueren Docker-Engines.
+
 volumes:
   kc-data:
     name: keycloak-bookfolio-pg-data
+    # kc-data: benannter Volume für persistente Postgres-Daten
 
 services:
   postgres:
-    image: docker.io/postgres:17
+    image: postgres:17
+    # image: welches Postgres-Image verwendet wird (hier Tag 17)
     environment:
       POSTGRES_USER: keycloak
+      # POSTGRES_USER: Standard-DB-User für die Postgres-Instanz
       POSTGRES_PASSWORD: passw0rd
+      # POSTGRES_PASSWORD: Passwort des Datenbank-Users (im DEV-Setup so gesetzt)
+      POSTGRES_DB: keycloak
+      # POSTGRES_DB: Name der anzulegenden Datenbank
     ports:
       - "5432:5432"
-    # Diese Volume ist wichtig, damit die Daten persistent sind.
-    # Sonst sind sie weg, wenn der Container gelöscht wird.
-    # Ich brauche keine volume für mein keycloak mehr, da alles in der DB liegt.
+      # ports: Host:Container-Port-Mapping für DB (lokal erreichbar auf 5432)
     volumes:
       - kc-data:/var/lib/postgresql/data
+      # Persistente Daten im named volume speichern
 
   keycloak:
-    # Wenn build und image angegeben sind, kann ich mit image einen Namen vergeben
-    # und mit "docker compose up keycloak" den Container starten.
-    # Sonst wird der Name automatisch generiert.
-    image: bookfolio-keycloak
     build: .
-    command: start
+    # build: baut das Docker-Image für Keycloak aus dem aktuellen Verzeichnis (Dockerfile)
     environment:
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
-      KC_EVENT_METRICS_USER_EVENTS: login,logout
-      KC_EVENT_METRICS_USER_TAGS: realm,clientId
+      # Bootstrap Admin (nur beim ersten Start wirksam)
+      KC_ADMIN: admin
+      # KC_ADMIN: Admin-Benutzername für initialen Bootstrap
+      KC_ADMIN_PASSWORD: admin
+      # KC_ADMIN_PASSWORD: Admin-Passwort für initialen Bootstrap
+
+      # Datenbankverbindung
       KC_DB: postgres
+      # KC_DB: DB-Typ, hier 'postgres'
       KC_DB_URL_HOST: postgres
+      # KC_DB_URL_HOST: Hostname des DB-Containers (Docker-Service-Name)
       KC_DB_URL_PORT: "5432"
+      # KC_DB_URL_PORT: Port der Datenbank als String
       KC_DB_URL_DATABASE: keycloak
+      # KC_DB_URL_DATABASE: DB-Name
       KC_DB_USERNAME: keycloak
+      # KC_DB_USERNAME: DB-User (für Keycloak-Verbindung)
       KC_DB_PASSWORD: passw0rd
-      # Langt das für Prod?
-      KC_HOSTNAME: "https://localhost:8443"
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/certs/keycloak.crt
-      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/certs/keycloak.key
-      # KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # KC_DB_PASSWORD: Passwort für die DB-Verbindung
+
+      # Hostname & HTTP (nginx macht SSL-Terminierung)
+      KC_HOSTNAME: "localhost"
+      # KC_HOSTNAME: Hostname, unter dem Keycloak erreichbar sein soll
+      KC_HOSTNAME_STRICT: "false"
+      # KC_HOSTNAME_STRICT: wenn true, erzwingt Keycloak exakte Hostname-Checks
+      KC_HTTP_ENABLED: "true"
+      # KC_HTTP_ENABLED: HTTP aktivieren (nginx übernimmt SSL/TLS)
+
+      # Event-Metrics (optional)
+      KC_EVENT_METRICS_USER_EVENTS: login,logout
+      # KC_EVENT_METRICS_USER_EVENTS: welche Events für Metriken gesammelt werden
+      KC_EVENT_METRICS_USER_TAGS: realm,clientId
+      # KC_EVENT_METRICS_USER_TAGS: Tags, die zu Events gespeichert werden
+
+    command: start --bootstrap-admin-username=admin --bootstrap-admin-password=admin
+    # command: überschreibt Standard-CMD; hier wird Keycloak mit Bootstrap-Admin gestartet
     ports:
       - "8080:8080"
+      # Port-Mapping: Keycloak HTTP auf Host port 8080
     volumes:
+      - ./certs:/opt/keycloak/certs
       - ./providers:/opt/keycloak/providers
       - ./themes:/opt/keycloak/themes
-      - ./certs:/opt/keycloak/certs
+      # Volumes: lokale Ordner in den Container mounten (Zertifikate, Erweiterungen, Themes)
     depends_on:
       - postgres
+      # depends_on: stellt sicher, dass postgres vor keycloak gestartet wird (Start-Reihenfolge)
 
   lb:
-    image: docker.io/nginx:alpine
+    image: nginx:alpine
+    # lb: Load-Balancer / Reverse-Proxy mit nginx (leichtes Alpine-Image)
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf
+      # mountet die lokale nginx.conf in den Container
       - ./certs:/etc/tls
+      # Zertifikate werden in /etc/tls bereitgestellt (für TLS in nginx)
     ports:
       - "8443:8443"
+      # Port-Mapping: Host 8443 -> Container 8443 (HTTPS)
     depends_on:
       - keycloak
+      # lb hängt von keycloak ab (nginx sollte erst laufen, wenn keycloak erreichbar ist)
